@@ -1,0 +1,38 @@
+# Crypto RL Trading - Requirements Simplifiés
+# Version sans Redis, optimisée pour un démarrage rapide
+
+# Core RL libraries
+stable-baselines3==2.2.1
+gym==0.26.2
+
+# Data handling
+pandas==2.1.4
+numpy==1.24.4
+yfinance==0.2.28
+
+# Scientific computing
+scipy==1.11.4
+scikit-learn==1.3.2
+
+# Plotting and visualization
+matplotlib==3.8.2
+seaborn==0.13.0
+
+# Configuration
+PyYAML==6.0.1
+
+# Utilities
+tqdm==4.66.1
+pathlib2==2.3.7
+
+# Optional: For tensorboard logging
+tensorboard==2.15.1
+
+# Development tools (optional)
+jupyter==1.0.0
+ipykernel==6.27.1
+
+# Note: TA-Lib est optionnel pour cette version simplifiée
+# Si vous voulez l'installer:
+# Windows: téléchargez le wheel depuis https://www.lfd.uci.edu/~gohlke/pythonlibs/#ta-lib
+# Linux/Mac: pip install TA-Lib (peut nécessiter des dépendances système)

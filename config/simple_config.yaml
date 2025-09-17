@@ -1,0 +1,46 @@
+# Configuration simple pour le trading crypto RL
+
+# Paramètres de base
+model:
+  type: "PPO"  # PPO, A2C, DQN
+  learning_rate: 0.0003
+  total_timesteps: 50000
+  verbose: 1
+
+# Environnement de trading
+environment:
+  initial_balance: 10000.0
+  transaction_cost: 0.001  # 0.1%
+  lookback_window: 20
+
+# Données
+data:
+  default_period_days: 365
+  train_ratio: 0.8  # 80% pour l'entraînement, 20% pour la validation
+  cache_ttl_hours: 24
+
+# Évaluation
+evaluation:
+  eval_freq: 5000
+  save_freq: 10000
+  n_eval_episodes: 5
+
+# Symboles populaires
+symbols:
+  major:
+    - "BTC-USD"
+    - "ETH-USD"
+    - "BNB-USD"
+  
+  altcoins:
+    - "ADA-USD"
+    - "SOL-USD"
+    - "DOT-USD"
+    - "MATIC-USD"
+    - "LINK-USD"
+
+# Optimisation d'hyperparamètres
+optimization:
+  default_trials: 20
+  max_parallel_jobs: 4
+  quick_timesteps: 20000  # Timesteps réduits pour l'optimisation
