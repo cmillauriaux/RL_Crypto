@@ -276,7 +276,8 @@ class SimpleCryptoTrainer:
     
     def hyperparameter_optimization(self, train_data: pd.DataFrame, val_data: pd.DataFrame,
                                   n_trials: int = 10, n_jobs: int = None, 
-                                  search_space: str = 'basic', enable_parallel: bool = False) -> Dict[str, Any]:
+                                  search_space: str = 'basic', enable_parallel: bool = False,
+                                  timesteps_variation: float = 0.5) -> Dict[str, Any]:
         """
         Optimisation des hyperparamètres avec parallélisation
         Version simplifiée utilisant une recherche sur grille
@@ -291,21 +292,31 @@ class SimpleCryptoTrainer:
         # Définir l'espace de recherche selon le mode choisi
         current_timesteps = self.config.get('total_timesteps', 50000)
         
+        # Calculer les variations de timesteps selon le pourcentage spécifié
+        variation_factor = timesteps_variation
+        min_timesteps = max(1000, int(current_timesteps * (1 - variation_factor)))  # Minimum 1000
+        max_timesteps = int(current_timesteps * (1 + variation_factor))
+        mid_timesteps = current_timesteps
+        
+        timesteps_range = [min_timesteps, mid_timesteps, max_timesteps]
+        
         if search_space == 'basic':
             param_space = {
                 'learning_rate': [0.0001, 0.0003, 0.001],
                 'model_type': ['PPO', 'A2C'],
-                'total_timesteps': [current_timesteps]
+                'total_timesteps': timesteps_range
             }
         else:  # extended
             param_space = {
                 'learning_rate': [0.00005, 0.0001, 0.0003, 0.001, 0.003],
                 'model_type': ['PPO', 'A2C'],
-                'total_timesteps': [current_timesteps],
+                'total_timesteps': timesteps_range,
                 'gamma': [0.95, 0.99, 0.995],
                 'n_epochs': [4, 8, 10],
                 'batch_size': [32, 64, 128]
             }
+        
+        self.logger.info(f"Espace de recherche timesteps: {timesteps_range} (±{variation_factor*100:.0f}%)")
         
         # Générer les combinaisons à tester
         import itertools

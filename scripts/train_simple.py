@@ -43,6 +43,12 @@ def main():
                        help='Activer l\'optimisation en parallèle (expérimental)')
     parser.add_argument('--search-space', choices=['basic', 'extended'], default='basic',
                        help='Espace de recherche: basic (rapide) ou extended (complet)')
+    parser.add_argument('--timesteps-variation', type=float, default=0.5,
+                       help='Variation des timesteps en pourcentage (défaut: 0.5 = ±50%%)')
+    parser.add_argument('--save-config', type=str, 
+                       help='Sauvegarder la configuration optimisée dans un fichier')
+    parser.add_argument('--load-config', type=str,
+                       help='Charger une configuration depuis un fichier')
     
     args = parser.parse_args()
     
@@ -87,6 +93,19 @@ def main():
         # Créer le trainer
         trainer = SimpleCryptoTrainer(config)
         
+        # Charger une configuration optimisée si spécifiée
+        if args.load_config:
+            if os.path.exists(args.load_config):
+                trainer.load_config(args.load_config)
+                print(f"✅ Configuration chargée depuis: {args.load_config}")
+                print("📊 Configuration chargée:")
+                for key, value in trainer.config.items():
+                    if key not in ['env_params', 'model_params']:
+                        print(f"  {key}: {value}")
+            else:
+                print(f"❌ Fichier de configuration non trouvé: {args.load_config}")
+                return
+        
         # Préparer les données
         print("Préparation des données...")
         train_data, val_data = trainer.prepare_data(args.symbol, start_str, end_str)
@@ -104,15 +123,33 @@ def main():
                 train_data, val_data, 
                 n_trials=args.n_trials,
                 search_space=args.search_space,
-                enable_parallel=args.enable_parallel
+                enable_parallel=args.enable_parallel,
+                timesteps_variation=args.timesteps_variation
             )
             print(f"Meilleurs paramètres: {optimization_results['best_params']}")
+            print(f"Score d'optimisation: {optimization_results['best_score']:.4f}")
+            
+            # Utiliser le type de modèle optimisé pour le nom final
+            final_model_type = trainer.config.get('model_type', args.model_type)
+        else:
+            final_model_type = args.model_type
         
-        # Entraînement
-        model_name = f"{args.symbol.replace('-', '_')}_{args.model_type}_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+        # Entraînement avec les paramètres optimisés (si optimisation activée)
+        model_name = f"{args.symbol.replace('-', '_')}_{final_model_type}_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
         print(f"🤖 Entraînement du modèle {model_name}...")
         
+        if args.optimize:
+            print("📊 Configuration optimisée utilisée:")
+            for key, value in trainer.config.items():
+                if key not in ['env_params', 'model_params']:
+                    print(f"  {key}: {value}")
+        
         model, metrics = trainer.train_model(train_data, val_data, model_name)
+        
+        # Sauvegarder la configuration optimisée si demandé
+        if args.optimize and args.save_config:
+            trainer.save_config(args.save_config)
+            print(f"💾 Configuration optimisée sauvegardée: {args.save_config}")
         
         # Afficher les résultats
         print("\\n📈 RÉSULTATS D'ENTRAÎNEMENT:")
