@@ -25,6 +25,9 @@ PyYAML>=6.0.1
 # Utilities
 tqdm>=4.66.1
 
+# Technical Analysis
+ta>=0.10.2
+
 # Optional: For tensorboard logging
 tensorboard>=2.15.1
 

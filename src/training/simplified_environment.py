@@ -9,6 +9,12 @@ import gymnasium as gym
 from gymnasium import spaces
 from typing import Dict, Tuple, List
 import logging
+import sys
+import os
+
+# Ajouter le répertoire parent au path pour l'import
+sys.path.append(os.path.join(os.path.dirname(__file__), '..', '..'))
+from amelioration.feature_engineering import AdvancedFeatureEngineer
 
 class SimplifiedCryptoTradingEnv(gym.Env):
     """
@@ -17,7 +23,7 @@ class SimplifiedCryptoTradingEnv(gym.Env):
     
     def __init__(self, df: pd.DataFrame, initial_balance: float = 10000, 
                  transaction_cost: float = 0.001, lookback_window: int = 20,
-                 use_risk_aware_reward: bool = False):
+                 use_risk_aware_reward: bool = False, use_advanced_features: bool = True):
         """
         Initialise l'environnement
         
@@ -27,14 +33,31 @@ class SimplifiedCryptoTradingEnv(gym.Env):
             transaction_cost: Coût des transactions (en pourcentage)
             lookback_window: Fenêtre d'observation
             use_risk_aware_reward: Utiliser la fonction de récompense Risk-Aware améliorée
+            use_advanced_features: Utiliser l'ingénierie des features avancées
         """
         super(SimplifiedCryptoTradingEnv, self).__init__()
         
-        self.df = df.copy()
         self.initial_balance = initial_balance
         self.transaction_cost = transaction_cost
         self.lookback_window = lookback_window
         self.use_risk_aware_reward = use_risk_aware_reward
+        self.use_advanced_features = use_advanced_features
+        
+        # Appliquer l'ingénierie des features avancées si demandé
+        if self.use_advanced_features:
+            self.logger = logging.getLogger(__name__)
+            self.logger.info("Application de l'ingénierie des features avancées...")
+            
+            self.feature_engineer = AdvancedFeatureEngineer()
+            self.df = self.feature_engineer.create_technical_features(df.copy())
+            self.df = self.feature_engineer.normalize_features_robust(self.df, fit=True)
+            
+            # Nettoyer les NaN créés par les indicateurs techniques
+            self.df = self.df.ffill().bfill()
+            
+            self.logger.info(f"Features créées: {len(self.df.columns)} colonnes au total")
+        else:
+            self.df = df.copy()
         
         # Initialisation pour la fonction de récompense Risk-Aware
         if self.use_risk_aware_reward:
@@ -47,10 +70,17 @@ class SimplifiedCryptoTradingEnv(gym.Env):
         
         # Colonnes de features (exclure OHLCV)
         exclude_cols = ['Open', 'High', 'Low', 'Close', 'Volume', 'Adj Close']
-        self.feature_columns = [col for col in self.df.columns if col not in exclude_cols]
         
-        # Normaliser les features
-        self._normalize_features()
+        if self.use_advanced_features:
+            # Utiliser les features normalisées créées par AdvancedFeatureEngineer
+            self.feature_columns = [col for col in self.df.columns 
+                                  if col.endswith('_norm') or 
+                                  (col not in exclude_cols and 'norm' not in col)]
+        else:
+            # Mode classique sans features avancées
+            self.feature_columns = [col for col in self.df.columns if col not in exclude_cols]
+            # Normaliser les features basiques
+            self._normalize_features()
         
         # Espace d'observation: features + état portefeuille
         n_features = len(self.feature_columns) + 3  # +3 pour balance, crypto_held, total_value
@@ -65,18 +95,19 @@ class SimplifiedCryptoTradingEnv(gym.Env):
         self.logger = logging.getLogger(__name__)
         
     def _normalize_features(self):
-        """Normalise les features techniques"""
-        for col in self.feature_columns:
-            if col in self.df.columns:
-                mean_val = self.df[col].mean()
-                std_val = self.df[col].std()
-                if std_val != 0:
-                    self.df[f'{col}_norm'] = (self.df[col] - mean_val) / std_val
-                else:
-                    self.df[f'{col}_norm'] = 0
-        
-        # Mettre à jour les noms des colonnes
-        self.feature_columns = [f'{col}_norm' for col in self.feature_columns]
+        """Normalise les features techniques (mode classique seulement)"""
+        if not self.use_advanced_features:
+            for col in self.feature_columns:
+                if col in self.df.columns:
+                    mean_val = self.df[col].mean()
+                    std_val = self.df[col].std()
+                    if std_val != 0:
+                        self.df[f'{col}_norm'] = (self.df[col] - mean_val) / std_val
+                    else:
+                        self.df[f'{col}_norm'] = 0
+            
+            # Mettre à jour les noms des colonnes
+            self.feature_columns = [f'{col}_norm' for col in self.feature_columns]
     
     def reset(self, seed=None, options=None) -> np.ndarray:
         """Remet l'environnement à zéro"""

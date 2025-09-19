@@ -60,6 +60,8 @@ def main():
                        help='Nombre d\'époques pour l\'apprentissage par imitation (défaut: 100)')
     parser.add_argument('--use-simplified-env', action='store_true',
                        help='Utiliser l\'environnement de trading simplifié (plus de trading)')
+    parser.add_argument('--use-advanced-features', action='store_true', default=True,
+                       help='Utiliser l\'ingénierie des features avancées (RSI, MACD, Bollinger, etc.)')
     parser.add_argument('--generate-visualization', action='store_true', default=True,
                        help='Générer automatiquement la visualisation de trading (défaut: True)')
     
@@ -143,7 +145,8 @@ def main():
                 'initial_balance': args.balance,
                 'transaction_cost': args.transaction_cost,
                 'lookback_window': 30,  # Plus de contexte historique
-                'use_risk_aware_reward': True  # Activer la fonction de récompense Risk-Aware
+                'use_risk_aware_reward': True,  # Activer la fonction de récompense Risk-Aware
+                'use_advanced_features': args.use_advanced_features  # Activer l'ingénierie des features avancées
             },
             'model_params': {
                 'verbose': 1,
