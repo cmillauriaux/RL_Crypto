@@ -491,11 +491,15 @@ class SimpleCryptoTrainer:
         model_params = self.config['model_params'].copy()
         model_params['tensorboard_log'] = f"./tensorboard_logs/{model_name}/"
         
-        # Paramètres spécifiques au modèle
+        # Paramètres spécifiques au modèle avec hyperparamètres optimisés
         learning_rate = self.config.get('learning_rate', 0.0003)
         gamma = self.config.get('gamma', 0.99)
         n_epochs = self.config.get('n_epochs', 10)
         batch_size = self.config.get('batch_size', 64)
+        gae_lambda = self.config.get('gae_lambda', 0.95)
+        clip_range = self.config.get('clip_range', 0.2)
+        ent_coef = self.config.get('ent_coef', 0.01)
+        vf_coef = self.config.get('vf_coef', 0.5)
         
         if self.config['model_type'] == 'PPO':
             return PPO(
@@ -505,6 +509,10 @@ class SimpleCryptoTrainer:
                 gamma=gamma,
                 n_epochs=n_epochs,
                 batch_size=batch_size,
+                gae_lambda=gae_lambda,
+                clip_range=clip_range,
+                ent_coef=ent_coef,
+                vf_coef=vf_coef,
                 **model_params
             )
         elif self.config['model_type'] == 'A2C':

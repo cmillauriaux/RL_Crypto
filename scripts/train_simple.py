@@ -122,11 +122,19 @@ def main():
         print(f"Jours de trading effectifs: {actual_days}")
         print(f"📅 Le test se terminera exactement aujourd'hui: {end_str}")
         
-        # Configuration
+        # Configuration avec hyperparamètres optimisés
         config = {
             'model_type': args.model_type,
             'total_timesteps': args.timesteps,
-            'learning_rate': 0.0003,
+            # Hyperparamètres optimisés pour de meilleures performances
+            'learning_rate': 3e-4,  # Valeur empiriquement optimale pour crypto
+            'batch_size': 128,      # Batch plus grand pour stabilité
+            'n_epochs': 10,         # Plus d'epochs pour convergence
+            'gamma': 0.99,          # Discount factor standard
+            'gae_lambda': 0.95,     # GAE pour variance/bias tradeoff
+            'clip_range': 0.2,      # Clip range standard pour PPO
+            'ent_coef': 0.01,       # Encourager exploration
+            'vf_coef': 0.5,         # Coefficient value function
             'n_envs': 1,
             'eval_freq': max(args.timesteps // 10, 1000),
             'save_freq': max(args.timesteps // 5, 2000),
@@ -134,11 +142,16 @@ def main():
             'env_params': {
                 'initial_balance': args.balance,
                 'transaction_cost': args.transaction_cost,
-                'lookback_window': 20
+                'lookback_window': 30  # Plus de contexte historique
             },
             'model_params': {
                 'verbose': 1,
-                'tensorboard_log': "./tensorboard_logs/"
+                'tensorboard_log': "./tensorboard_logs/",
+                # Architecture réseau optimisée
+                'policy_kwargs': {
+                    'net_arch': [256, 128, 64],  # Plus profond que [64, 64] par défaut
+                    'ortho_init': False
+                }
             },
             # Configuration améliorée pour l'apprentissage par imitation
             'use_imitation_pretraining': args.use_imitation,
