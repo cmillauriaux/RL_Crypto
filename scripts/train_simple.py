@@ -62,6 +62,8 @@ def main():
                        help='Utiliser l\'environnement de trading simplifié (plus de trading)')
     parser.add_argument('--use-advanced-features', action='store_true', default=True,
                        help='Utiliser l\'ingénierie des features avancées (RSI, MACD, Bollinger, etc.)')
+    parser.add_argument('--use-adaptive-window', action='store_true',
+                       help='Utiliser le système de fenêtre adaptative (Window Sliding)')
     parser.add_argument('--generate-visualization', action='store_true', default=True,
                        help='Générer automatiquement la visualisation de trading (défaut: True)')
     
@@ -146,7 +148,8 @@ def main():
                 'transaction_cost': args.transaction_cost,
                 'lookback_window': 30,  # Plus de contexte historique
                 'use_risk_aware_reward': True,  # Activer la fonction de récompense Risk-Aware
-                'use_advanced_features': args.use_advanced_features  # Activer l'ingénierie des features avancées
+                'use_advanced_features': args.use_advanced_features,  # Activer l'ingénierie des features avancées
+                'use_adaptive_window': args.use_adaptive_window  # Activer le système de fenêtre adaptative
             },
             'model_params': {
                 'verbose': 1,

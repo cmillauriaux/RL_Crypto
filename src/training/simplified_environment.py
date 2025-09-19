@@ -15,6 +15,7 @@ import os
 # Ajouter le répertoire parent au path pour l'import
 sys.path.append(os.path.join(os.path.dirname(__file__), '..', '..'))
 from amelioration.feature_engineering import AdvancedFeatureEngineer
+from amelioration.adaptive_window import AdaptiveWindowManager
 
 class SimplifiedCryptoTradingEnv(gym.Env):
     """
@@ -23,7 +24,8 @@ class SimplifiedCryptoTradingEnv(gym.Env):
     
     def __init__(self, df: pd.DataFrame, initial_balance: float = 10000, 
                  transaction_cost: float = 0.001, lookback_window: int = 20,
-                 use_risk_aware_reward: bool = False, use_advanced_features: bool = True):
+                 use_risk_aware_reward: bool = False, use_advanced_features: bool = True,
+                 use_adaptive_window: bool = False):
         """
         Initialise l'environnement
         
@@ -31,9 +33,10 @@ class SimplifiedCryptoTradingEnv(gym.Env):
             df: DataFrame avec les données de marché et indicateurs techniques
             initial_balance: Balance initiale
             transaction_cost: Coût des transactions (en pourcentage)
-            lookback_window: Fenêtre d'observation
+            lookback_window: Fenêtre d'observation (utilisée comme base si adaptive)
             use_risk_aware_reward: Utiliser la fonction de récompense Risk-Aware améliorée
             use_advanced_features: Utiliser l'ingénierie des features avancées
+            use_adaptive_window: Utiliser le window sliding adaptatif
         """
         super(SimplifiedCryptoTradingEnv, self).__init__()
         
@@ -42,6 +45,19 @@ class SimplifiedCryptoTradingEnv(gym.Env):
         self.lookback_window = lookback_window
         self.use_risk_aware_reward = use_risk_aware_reward
         self.use_advanced_features = use_advanced_features
+        self.use_adaptive_window = use_adaptive_window
+        
+        # Initialiser le gestionnaire de fenêtre adaptative
+        if self.use_adaptive_window:
+            self.window_manager = AdaptiveWindowManager(
+                min_window=5,
+                max_window=50,
+                base_window=lookback_window,
+                volatility_lookback=20,
+                adaptation_sensitivity=1.2  # Légèrement plus sensible
+            )
+            self.logger = logging.getLogger(__name__)
+            self.logger.info("Window sliding adaptatif activé")
         
         # Appliquer l'ingénierie des features avancées si demandé
         if self.use_advanced_features:
@@ -67,6 +83,12 @@ class SimplifiedCryptoTradingEnv(gym.Env):
             self.sharpe_weight = 0.3
             self.return_weight = 0.4
             self.drawdown_weight = 0.3
+            
+            # Variables pour tracking de l'activité (anti-passivité)
+            self.recent_actions = []  # Historique des actions récentes
+            self.hold_streak = 0  # Nombre consécutif d'actions HOLD
+            self.total_trades = 0  # Nombre total de trades
+            self.inactivity_penalty_weight = 1.0  # DRASTIQUEMENT augmenté pour forcer l'activité
         
         # Colonnes de features (exclure OHLCV)
         exclude_cols = ['Open', 'High', 'Low', 'Close', 'Volume', 'Adj Close']
@@ -82,12 +104,21 @@ class SimplifiedCryptoTradingEnv(gym.Env):
             # Normaliser les features basiques
             self._normalize_features()
         
-        # Espace d'observation: features + état portefeuille
-        n_features = len(self.feature_columns) + 3  # +3 pour balance, crypto_held, total_value
-        self.observation_space = spaces.Box(
-            low=-np.inf, high=np.inf, 
-            shape=(n_features,), dtype=np.float32
-        )
+        # Espace d'observation: dépend si on utilise le window sliding adaptatif
+        if self.use_adaptive_window:
+            # Espace d'observation: features moyennes + état portefeuille + info fenêtre
+            n_features = len(self.feature_columns) + 3 + 2  # +3 pour portefeuille, +2 pour fenêtre adaptative
+            self.observation_space = spaces.Box(
+                low=-np.inf, high=np.inf, 
+                shape=(n_features,), dtype=np.float32
+            )
+        else:
+            # Mode classique avec fenêtre fixe
+            n_features = len(self.feature_columns) + 3  # +3 pour balance, crypto_held, total_value
+            self.observation_space = spaces.Box(
+                low=-np.inf, high=np.inf, 
+                shape=(n_features,), dtype=np.float32
+            )
         
         # Action: 3 actions possibles (Hold=0, Buy=1, Sell=2)
         self.action_space = spaces.Discrete(3)
@@ -126,6 +157,13 @@ class SimplifiedCryptoTradingEnv(gym.Env):
         if self.use_risk_aware_reward:
             self.portfolio_history = [self.initial_balance]
             self.returns_history = []
+            self.recent_actions = []
+            self.hold_streak = 0
+            self.total_trades = 0
+        
+        # Réinitialiser le gestionnaire de fenêtre adaptative
+        if self.use_adaptive_window:
+            self.window_manager.reset()
         
         return self._get_observation(), {}
     
@@ -239,7 +277,20 @@ class SimplifiedCryptoTradingEnv(gym.Env):
         - Ratio de Sharpe approximé
         - Pénalité pour drawdown excessif
         - Bonus pour trading intelligent (momentum)
+        - NOUVEAU: Pénalité anti-passivité pour encourager le trading actif
         """
+        # Tracking de l'activité
+        self.recent_actions.append(action)
+        if len(self.recent_actions) > 50:  # Garder seulement les 50 dernières actions
+            self.recent_actions.pop(0)
+        
+        # Mettre à jour les compteurs d'activité
+        if action == 0:  # HOLD
+            self.hold_streak += 1
+        else:  # BUY ou SELL
+            self.hold_streak = 0
+            self.total_trades += 1
+        
         # 1. Rendements de base
         portfolio_return = (self.total_asset_value - prev_total_value) / prev_total_value
         market_return = (current_price - prev_price) / prev_price
@@ -279,12 +330,47 @@ class SimplifiedCryptoTradingEnv(gym.Env):
             if (action == 1 and trend > 0) or (action == 2 and trend < 0):
                 momentum_bonus = 0.01
         
-        # 6. Récompense composite finale
+        # 6. NOUVEAU: Pénalité anti-passivité ULTRA-AGRESSIVE
+        inactivity_penalty = 0
+        
+        # Pénalité exponentielle pour inactivité prolongée
+        if self.hold_streak > 3:  # Seuil encore plus bas : 3 HOLD
+            # Pénalité exponentielle qui devient insupportable
+            inactivity_penalty -= (self.hold_streak - 3) ** 2 * 0.1  # Croissance quadratique
+        
+        # Pénalité massive pour ratio d'inactivité globale
+        if len(self.recent_actions) >= 10:  # Réduction du seuil à 10
+            hold_ratio = self.recent_actions.count(0) / len(self.recent_actions)
+            if hold_ratio > 0.5:  # Plus de 50% de HOLD (vs 70% avant)
+                # Pénalité exponentielle basée sur le ratio
+                inactivity_penalty -= ((hold_ratio - 0.5) * 10) ** 2  # Très agressive
+        
+        # Pénalité catastrophique pour 100% HOLD
+        if len(self.recent_actions) >= 20 and self.total_trades == 0:
+            inactivity_penalty -= 100  # Pénalité massive pour aucun trade
+        
+        # Bonus substantiel pour activité de trading
+        total_steps = len(self.recent_actions)
+        if total_steps > 0:
+            trade_ratio = self.total_trades / max(total_steps, 1)
+            if 0.02 <= trade_ratio <= 0.5:  # Très large plage acceptable
+                momentum_bonus += 0.1  # Bonus très généreux
+            
+        # Bonus majeur pour sortir d'une période d'inactivité
+        if self.hold_streak > 0 and action != 0:  # Action de trading après HOLD
+            momentum_bonus += 0.05 + (self.hold_streak * 0.01)  # Plus on sort tard, plus c'est récompensé
+        
+        # Bonus pour premier trade (encourage à commencer)
+        if self.total_trades == 1 and action != 0:
+            momentum_bonus += 0.2  # Gros bonus pour le premier trade
+        
+        # 7. Récompense composite finale
         composite_reward = (
             self.return_weight * base_reward +
             self.sharpe_weight * risk_adjusted_component +
             self.drawdown_weight * drawdown_penalty +
-            momentum_bonus
+            momentum_bonus +
+            self.inactivity_penalty_weight * inactivity_penalty  # Nouvelle composante
         )
         
         # Scaling pour apprentissage (plus modéré que la version simple)
@@ -297,11 +383,27 @@ class SimplifiedCryptoTradingEnv(gym.Env):
         if self.current_step >= len(self.df):
             self.current_step = len(self.df) - 1
         
-        # Features techniques
+        # Déterminer la taille de fenêtre à utiliser
+        if self.use_adaptive_window and self.window_manager is not None:
+            # Obtenir la fenêtre optimale basée sur les conditions du marché
+            actual_window = self.window_manager.get_adaptive_window(
+                self.df, self.current_step, self.lookback_window
+            )
+        else:
+            actual_window = self.lookback_window
+        
+        # S'assurer que nous avons assez de données historiques
+        start_idx = max(0, self.current_step - actual_window + 1)
+        end_idx = self.current_step + 1
+        
+        # Features techniques moyennes sur la fenêtre adaptative
         technical_features = []
         for col in self.feature_columns:
             if col in self.df.columns:
-                technical_features.append(self.df.iloc[self.current_step][col])
+                # Calculer la moyenne des features sur la fenêtre adaptative
+                window_data = self.df.iloc[start_idx:end_idx][col]
+                avg_value = window_data.mean() if len(window_data) > 0 else 0.0
+                technical_features.append(avg_value)
             else:
                 technical_features.append(0.0)
         
@@ -313,7 +415,15 @@ class SimplifiedCryptoTradingEnv(gym.Env):
             self.total_asset_value / self.initial_balance  # Valeur totale relative
         ]
         
-        observation = np.array(technical_features + portfolio_features, dtype=np.float32)
+        # Ajouter des informations sur la fenêtre adaptative si activée
+        if self.use_adaptive_window and self.window_manager is not None:
+            window_info = [
+                actual_window / 50.0,  # Taille de fenêtre normalisée (max 50)
+                self.window_manager.current_regime  # Régime de marché (0-2 normalisé)
+            ]
+            observation = np.array(technical_features + portfolio_features + window_info, dtype=np.float32)
+        else:
+            observation = np.array(technical_features + portfolio_features, dtype=np.float32)
         
         # Vérifier les valeurs invalides
         observation = np.nan_to_num(observation, nan=0.0, posinf=1.0, neginf=-1.0)
