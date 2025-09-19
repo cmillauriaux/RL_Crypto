@@ -16,7 +16,8 @@ class SimplifiedCryptoTradingEnv(gym.Env):
     """
     
     def __init__(self, df: pd.DataFrame, initial_balance: float = 10000, 
-                 transaction_cost: float = 0.001, lookback_window: int = 20):
+                 transaction_cost: float = 0.001, lookback_window: int = 20,
+                 use_risk_aware_reward: bool = False):
         """
         Initialise l'environnement
         
@@ -25,6 +26,7 @@ class SimplifiedCryptoTradingEnv(gym.Env):
             initial_balance: Balance initiale
             transaction_cost: Coût des transactions (en pourcentage)
             lookback_window: Fenêtre d'observation
+            use_risk_aware_reward: Utiliser la fonction de récompense Risk-Aware améliorée
         """
         super(SimplifiedCryptoTradingEnv, self).__init__()
         
@@ -32,6 +34,16 @@ class SimplifiedCryptoTradingEnv(gym.Env):
         self.initial_balance = initial_balance
         self.transaction_cost = transaction_cost
         self.lookback_window = lookback_window
+        self.use_risk_aware_reward = use_risk_aware_reward
+        
+        # Initialisation pour la fonction de récompense Risk-Aware
+        if self.use_risk_aware_reward:
+            self.portfolio_history = []
+            self.returns_history = []
+            self.risk_penalty = 0.1
+            self.sharpe_weight = 0.3
+            self.return_weight = 0.4
+            self.drawdown_weight = 0.3
         
         # Colonnes de features (exclure OHLCV)
         exclude_cols = ['Open', 'High', 'Low', 'Close', 'Volume', 'Adj Close']
@@ -79,6 +91,11 @@ class SimplifiedCryptoTradingEnv(gym.Env):
         self.action_history = []
         self.price_history = []
         
+        # Réinitialiser l'historique pour la fonction de récompense Risk-Aware
+        if self.use_risk_aware_reward:
+            self.portfolio_history = [self.initial_balance]
+            self.returns_history = []
+        
         return self._get_observation(), {}
     
     def step(self, action: int) -> Tuple[np.ndarray, float, bool, bool, Dict]:
@@ -103,7 +120,11 @@ class SimplifiedCryptoTradingEnv(gym.Env):
         self.price_history.append(current_price)
         
         # Calculer la récompense simplifiée
-        reward = self._calculate_simplified_reward(action, current_price, prev_price, prev_total_value)
+        # Calculer la récompense
+        if self.use_risk_aware_reward:
+            reward = self._calculate_risk_aware_reward(action, current_price, prev_price, prev_total_value)
+        else:
+            reward = self._calculate_simplified_reward(action, current_price, prev_price, prev_total_value)
         
         # Passer au pas suivant
         self.current_step += 1
@@ -178,6 +199,67 @@ class SimplifiedCryptoTradingEnv(gym.Env):
         reward *= 50
         
         return reward
+    
+    def _calculate_risk_aware_reward(self, action: int, current_price: float, 
+                                   prev_price: float, prev_total_value: float) -> float:
+        """
+        Fonction de récompense Risk-Aware améliorée qui considère:
+        - Retour vs marché
+        - Ratio de Sharpe approximé
+        - Pénalité pour drawdown excessif
+        - Bonus pour trading intelligent (momentum)
+        """
+        # 1. Rendements de base
+        portfolio_return = (self.total_asset_value - prev_total_value) / prev_total_value
+        market_return = (current_price - prev_price) / prev_price
+        
+        # Mettre à jour l'historique
+        self.portfolio_history.append(self.total_asset_value)
+        self.returns_history.append(portfolio_return)
+        
+        # 2. Récompense de base: surperformance du marché
+        base_reward = portfolio_return - market_return
+        
+        # 3. Ajustement pour le risque (Sharpe-like)
+        risk_adjusted_component = 0
+        if len(self.returns_history) > 10:  # Besoin d'un historique minimum
+            recent_returns = self.returns_history[-20:]  # 20 derniers retours
+            mean_return = np.mean(recent_returns)
+            std_return = np.std(recent_returns)
+            if std_return > 0:
+                risk_adjusted_component = mean_return / std_return
+            else:
+                risk_adjusted_component = 0
+        
+        # 4. Pénalité pour drawdown excessif
+        drawdown_penalty = 0
+        if len(self.portfolio_history) > 1:
+            peak_values = np.maximum.accumulate(self.portfolio_history)
+            current_dd = (peak_values[-1] - self.portfolio_history[-1]) / peak_values[-1]
+            if current_dd > 0.05:  # Pénalise si drawdown > 5%
+                drawdown_penalty = -max(0, current_dd - 0.05) * 10
+        
+        # 5. Bonus pour trading intelligent (momentum)
+        momentum_bonus = 0
+        if len(self.portfolio_history) >= 3:
+            # Tendance sur les 3 derniers pas
+            trend = sum([self.portfolio_history[i] - self.portfolio_history[i-1] 
+                        for i in range(-2, 0)])
+            if (action == 1 and trend > 0) or (action == 2 and trend < 0):
+                momentum_bonus = 0.01
+        
+        # 6. Récompense composite finale
+        composite_reward = (
+            self.return_weight * base_reward +
+            self.sharpe_weight * risk_adjusted_component +
+            self.drawdown_weight * drawdown_penalty +
+            momentum_bonus
+        )
+        
+        # Scaling pour apprentissage (plus modéré que la version simple)
+        composite_reward *= 100
+        
+        return composite_reward
     
     def _get_observation(self) -> np.ndarray:
         """Obtient l'observation actuelle"""

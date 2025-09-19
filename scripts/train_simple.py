@@ -142,7 +142,8 @@ def main():
             'env_params': {
                 'initial_balance': args.balance,
                 'transaction_cost': args.transaction_cost,
-                'lookback_window': 30  # Plus de contexte historique
+                'lookback_window': 30,  # Plus de contexte historique
+                'use_risk_aware_reward': True  # Activer la fonction de récompense Risk-Aware
             },
             'model_params': {
                 'verbose': 1,
